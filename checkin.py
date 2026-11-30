@@ -194,6 +194,73 @@ def refresh_access_token(client, account_name: str, provider_config, headers: di
 		return False
 
 
+def persist_rotated_cookies(account: AccountConfig, account_index: int, client: httpx.Client) -> bool:
+	"""将 AnyRouter 轮换后的登录 Cookie 加密写回 production Environment Secret。"""
+	token = os.getenv('GH_SECRETS_TOKEN')
+	repository = os.getenv('GITHUB_REPOSITORY')
+	environment = os.getenv('GITHUB_ENVIRONMENT', 'production')
+	if not token or not repository:
+		print('[WARNING] Cookie rotation detected but GH_SECRETS_TOKEN/GITHUB_REPOSITORY is unavailable; cannot persist rotated cookies')
+		return False
+
+	try:
+		from base64 import b64decode, b64encode
+		from nacl.public import PublicKey, SealedBox
+
+		secret_raw = os.getenv('ANYROUTER_ACCOUNTS')
+		accounts_data = json.loads(secret_raw) if secret_raw else None
+		if not isinstance(accounts_data, list) or account_index >= len(accounts_data):
+			raise ValueError('ANYROUTER_ACCOUNTS is not a valid account array')
+
+		account_data = accounts_data[account_index]
+		if not isinstance(account_data, dict) or 'cookies' not in account_data:
+			raise ValueError('Account cookie configuration is invalid')
+
+		original_cookies = account_data['cookies']
+		if isinstance(original_cookies, str):
+			cookie_map = parse_cookies(original_cookies)
+			for name in ('new_api_refresh', 'new_api_has_session', 'session'):
+				value = client.cookies.get(name)
+				if value:
+					cookie_map[name] = value
+				account_data['cookies'] = '; '.join(f'{key}={value}' for key, value in cookie_map.items())
+			elif isinstance(original_cookies, dict):
+				updated_cookies = dict(original_cookies)
+				for name in ('new_api_refresh', 'new_api_has_session', 'session'):
+					value = client.cookies.get(name)
+					if value:
+						updated_cookies[name] = value
+				account_data['cookies'] = updated_cookies
+			else:
+				raise ValueError('Unsupported account cookie format')
+
+		api_base = f'https://api.github.com/repos/{repository}/environments/{environment}/secrets'
+		api_headers = {
+			'Authorization': f'Bearer {token}',
+			'Accept': 'application/vnd.github+json',
+			'X-GitHub-Api-Version': '2022-11-28',
+		}
+		with httpx.Client(timeout=30.0) as github:
+			key_response = github.get(f'{api_base}/public-key', headers=api_headers)
+			key_response.raise_for_status()
+			key_data = key_response.json()
+			public_key = PublicKey(b64decode(key_data['key']))
+			encrypted_value = b64encode(SealedBox(public_key).encrypt(json.dumps(accounts_data, ensure_ascii=False).encode())).decode()
+			put_response = github.put(
+				f'{api_base}/ANYROUTER_ACCOUNTS',
+				headers=api_headers,
+				json={'encrypted_value': encrypted_value, 'key_id': key_data['key_id']},
+			)
+			put_response.raise_for_status()
+
+		print(f'[SUCCESS] {account.name or f"Account {account_index + 1}"}: Rotated cookies saved to {environment}/ANYROUTER_ACCOUNTS')
+		return True
+	except Exception as e:
+		print(f'[FAILED] Unable to persist rotated cookies to GitHub Environment Secret: {type(e).__name__}: {str(e)[:180]}')
+		return False
+
+
+
 def get_user_info(client, headers, user_info_url: str):
 	"""获取用户信息"""
 	try:
@@ -362,6 +429,9 @@ async def check_in_account(account: AccountConfig, account_index: int, app_confi
 
 		if provider_config.auth_refresh_path:
 			if not refresh_access_token(client, account_name, provider_config, headers):
+				return False, None, None
+			if not persist_rotated_cookies(account, account_index, client):
+				print(f'[FAILED] {account_name}: Authentication refreshed, but rotated cookies were not persisted; stopping to prevent next-run 401')
 				return False, None, None
 		elif account.api_user:
 			headers[provider_config.api_user_key] = account.api_user
