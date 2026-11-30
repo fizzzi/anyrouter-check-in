@@ -30,23 +30,20 @@
 
 ### 2. 获取账号信息
 
-对于每个需要签到的账号，你需要获取：(可借助 [在线 Secrets 配置生成器](https://millylee.github.io/anyrouter-check-in/))
-
-1. **Cookies**: 用于身份验证
-2. **API User**: 用于请求头的 new-api-user 参数（自己配置其它平台时该值需要注意匹配）
+对于 AnyRouter 账号，需要获取用于刷新登录态的 **Cookies**。当前 AnyRouter 认证流程会先调用 `/api/user/auth/refresh`，再使用返回的 Bearer Token 请求用户信息。旧版 `api_user` 不再是 AnyRouter 的必填项。
 
 #### 获取 Cookies：
 
 1. 打开浏览器，访问 https://anyrouter.top/
-2. 登录你的账户
+2. 登录你的账户，保持登录状态，不要点击退出登录
 3. 打开开发者工具 (F12)
 4. 切换到 "Application" 或 "存储" 选项卡
-5. 找到 "Cookies" 选项
-6. 复制所有 cookies
+5. 找到 Cookies → `https://anyrouter.top`
+6. 复制 `new_api_refresh` 的 Value；建议同时保留其它站点 Cookie，以便后续兼容
 
-#### 获取 API User：
+**注意：** `new_api_refresh` 是敏感凭据，不要发送给他人或上传到公开仓库。若曾在截图或聊天中暴露，请重新登录刷新后再更新 Secret。
 
-按照下方图片教程操作获得。
+对于 `agentrouter` 或其它仍使用旧认证方式的 Provider，仍按其对应说明配置 `api_user`。
 
 ### 3. 设置 GitHub Environment Secret
 
@@ -67,9 +64,8 @@
   {
     "name": "我的主账号",
     "cookies": {
-      "session": "account1_session_value"
-    },
-    "api_user": "account1_api_user_id"
+      "new_api_refresh": "account1_new_api_refresh_value"
+    }
   },
   {
     "name": "备用账号",
@@ -84,8 +80,8 @@
 
 **字段说明**：
 
-- `cookies` (必需)：用于身份验证的 cookies 数据
-- `api_user` (必需)：用于请求头的 new-api-user 参数
+- `cookies` (必需)：用于身份验证的 cookies 数据；AnyRouter 至少需要 `new_api_refresh`
+- `api_user` (可选)：旧认证方式使用的 `new-api-user` 请求头值；AnyRouter 新认证流程不需要
 - `provider` (可选)：指定使用的服务商，默认为 `anyrouter`
 - `name` (可选)：自定义账号显示名称，用于通知和日志中标识账号
 
@@ -95,15 +91,9 @@
 - 如果未提供 `name` 字段，会使用 `Account 1`、`Account 2` 等默认名称
 - `anyrouter` 与 `agentrouter` 配置已内置，无需填写
 
-接下来获取 cookies 与 api_user 的值。
+AnyRouter 请在 Application → Cookies → `https://anyrouter.top` 中复制 `new_api_refresh` 的 Value，并将其放入 `ANYROUTER_ACCOUNTS` 的 `cookies` 对象中。无需再为 AnyRouter 填写 `api_user`。
 
-通过 F12 工具，切到 Application 面板，拿到 session 的值，最好重新登录下，该值 1 个月有效期，但有可能提前失效，失效后报 401 错误，到时请再重新获取。
-
-![获取 cookies](./assets/request-session.png)
-
-通过 F12 工具，切到 Network 面板，可以过滤下，只要 Fetch/XHR，找到带 `New-Api-User`，这个值正常是 5 位数，如果是负数或者个位数，正常是未登录。
-
-![获取 api_user](./assets/request-api-user.png)
+旧认证 Provider（例如 agentrouter）仍按其对应页面要求获取 session 和 api_user。
 
 ### 5. 启用 GitHub Actions
 
