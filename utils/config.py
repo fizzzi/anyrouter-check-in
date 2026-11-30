@@ -82,7 +82,7 @@ class AppConfig:
 				name='anyrouter',
 				domain='https://anyrouter.top',
 				login_path='/login',
-				sign_in_path='/api/user/sign_in',
+				sign_in_path='/api/user/checkin',
 				user_info_path='/api/user/self',
 				auth_refresh_path='/api/user/auth/refresh',
 				api_user_key='new-api-user',
