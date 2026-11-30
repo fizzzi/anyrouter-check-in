@@ -405,3 +405,20 @@ uv run pytest tests/ --cov=.
 ## 免责声明
 
 本脚本仅用于学习和研究目的，使用前请确保遵守相关网站的使用条款.
+
+
+### 自动保存轮换后的 Refresh Token（推荐）
+
+AnyRouter 的 `/api/user/auth/refresh` 可能通过 `Set-Cookie` 轮换 `new_api_refresh`。GitHub Actions 每次运行结束后，运行环境会销毁，因此需要把轮换后的 Cookie 写回 `production` Environment Secret，避免下一次定时任务继续使用旧 Token。
+
+请创建一个 **Fine-grained personal access token**，仅授权此仓库，并授予：
+- **Secrets: Read and write**
+- **Environments: Read and write**（如果 GitHub 创建令牌页面提供此权限项）
+
+然后进入仓库 **Settings → Secrets and variables → Actions → Repository secrets**，新增：
+- Name: `GH_SECRETS_TOKEN`
+- Secret: 刚创建的 Fine-grained token
+
+不要把这个 Token 放进 `ANYROUTER_ACCOUNTS`，也不要写入代码或日志。工作流会使用它调用 GitHub Environment Secrets API，并通过 GitHub 提供的公钥加密 `ANYROUTER_ACCOUNTS` 后写回 `production` 环境。
+
+如果未配置 `GH_SECRETS_TOKEN`，或令牌没有足够权限，脚本会在检测到刷新后无法持久化时停止本次账号流程，并在日志中说明原因；不会把轮换成功误报为长期修复成功。
