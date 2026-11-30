@@ -135,7 +135,13 @@ def refresh_access_token(client, account_name: str, provider_config, headers: di
 	if not provider_config.auth_refresh_path:
 		return False
 
-	if not client.cookies.get('new_api_refresh'):
+	# Avoid Cookies.get(name): httpx raises CookieConflict when the jar contains
+	# same-name cookies scoped to different domains/paths.
+	refresh_cookie_values = [
+		cookie.value for cookie in client.cookies.jar
+		if cookie.name == 'new_api_refresh'
+	]
+	if not refresh_cookie_values:
 		print(f'[FAILED] {account_name}: Missing new_api_refresh cookie; update ANYROUTER_ACCOUNTS')
 		return False
 
@@ -161,10 +167,22 @@ def refresh_access_token(client, account_name: str, provider_config, headers: di
 		cookie_names = sorted(client.cookies.keys())
 		print(f'[AUTH] {account_name}: Refresh request cookie names: {", ".join(cookie_names)}')
 		response = client.post(refresh_url, headers=refresh_headers, timeout=30)
-		# httpx merges response Set-Cookie values into the client's cookie jar.
-		rotated_names = sorted(response.cookies.keys())
+		# Capture Set-Cookie directly from this response. Do not read rotated values
+		# back through Cookies.get(name), which is ambiguous for duplicate scoped cookies.
+		from http.cookies import SimpleCookie
+		rotated_cookies = {}
+		for set_cookie in response.headers.get_list('set-cookie'):
+			parsed_cookie = SimpleCookie()
+			parsed_cookie.load(set_cookie)
+			for cookie_name, morsel in parsed_cookie.items():
+				if cookie_name in ('new_api_refresh', 'new_api_has_session', 'session'):
+					rotated_cookies[cookie_name] = morsel.value
+		client._anyrouter_rotated_cookies = rotated_cookies
+		rotated_names = sorted(rotated_cookies.keys())
 		if rotated_names:
 			print(f'[AUTH] {account_name}: Refresh response updated cookie names: {", ".join(rotated_names)}')
+		else:
+			print(f'[WARNING] {account_name}: Refresh succeeded but response contained no recognized rotated cookies')
 		print(f'[AUTH] {account_name}: Token refresh HTTP {response.status_code}')
 		if response.status_code != 200:
 			try:
@@ -217,19 +235,16 @@ def persist_rotated_cookies(account: AccountConfig, account_index: int, client: 
 			raise ValueError('Account cookie configuration is invalid')
 
 		original_cookies = account_data['cookies']
+		rotated_cookies = getattr(client, '_anyrouter_rotated_cookies', {})
+		if not rotated_cookies.get('new_api_refresh'):
+			raise ValueError('Refresh response did not provide a new_api_refresh cookie; refusing to persist stale credentials')
 		if isinstance(original_cookies, str):
 			cookie_map = parse_cookies(original_cookies)
-			for name in ('new_api_refresh', 'new_api_has_session', 'session'):
-				value = client.cookies.get(name)
-				if value:
-					cookie_map[name] = value
+			cookie_map.update(rotated_cookies)
 			account_data['cookies'] = '; '.join(f'{key}={value}' for key, value in cookie_map.items())
 		elif isinstance(original_cookies, dict):
 			updated_cookies = dict(original_cookies)
-			for name in ('new_api_refresh', 'new_api_has_session', 'session'):
-				value = client.cookies.get(name)
-				if value:
-					updated_cookies[name] = value
+			updated_cookies.update(rotated_cookies)
 			account_data['cookies'] = updated_cookies
 		else:
 			raise ValueError('Unsupported account cookie format')
