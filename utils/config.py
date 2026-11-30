@@ -18,6 +18,7 @@ class ProviderConfig:
 	login_path: str = '/login'
 	sign_in_path: str | None = '/api/user/sign_in'
 	user_info_path: str = '/api/user/self'
+	auth_refresh_path: str | None = None
 	api_user_key: str = 'new-api-user'
 	bypass_method: Literal['waf_cookies'] | None = None
 	waf_cookie_names: List[str] | None = None
@@ -52,6 +53,7 @@ class ProviderConfig:
 			login_path=data.get('login_path', '/login'),
 			sign_in_path=data.get('sign_in_path', '/api/user/sign_in'),
 			user_info_path=data.get('user_info_path', '/api/user/self'),
+			auth_refresh_path=data.get('auth_refresh_path'),
 			api_user_key=data.get('api_user_key', 'new-api-user'),
 			bypass_method=data.get('bypass_method'),
 			waf_cookie_names=data.get('waf_cookie_names'),
@@ -82,6 +84,7 @@ class AppConfig:
 				login_path='/login',
 				sign_in_path='/api/user/sign_in',
 				user_info_path='/api/user/self',
+				auth_refresh_path='/api/user/auth/refresh',
 				api_user_key='new-api-user',
 				bypass_method='waf_cookies',
 				waf_cookie_names=['acw_tc', 'cdn_sec_tc', 'acw_sc__v2'],
@@ -136,7 +139,7 @@ class AccountConfig:
 	"""账号配置"""
 
 	cookies: dict | str
-	api_user: str
+	api_user: str | None = None
 	provider: str = 'anyrouter'
 	name: str | None = None
 
@@ -146,7 +149,7 @@ class AccountConfig:
 		provider = data.get('provider', 'anyrouter')
 		name = data.get('name', f'Account {index + 1}')
 
-		return cls(cookies=data['cookies'], api_user=data['api_user'], provider=provider, name=name if name else None)
+		return cls(cookies=data['cookies'], api_user=data.get('api_user'), provider=provider, name=name if name else None)
 
 	def get_display_name(self, index: int) -> str:
 		"""获取显示名称"""
@@ -173,8 +176,8 @@ def load_accounts_config() -> list[AccountConfig] | None:
 				print(f'ERROR: Account {i + 1} configuration format is incorrect')
 				return None
 
-			if 'cookies' not in account_dict or 'api_user' not in account_dict:
-				print(f'ERROR: Account {i + 1} missing required fields (cookies, api_user)')
+			if 'cookies' not in account_dict:
+				print(f'ERROR: Account {i + 1} missing required field (cookies)')
 				return None
 
 			if 'name' in account_dict and not account_dict['name']:
