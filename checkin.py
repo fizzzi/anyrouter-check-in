@@ -66,68 +66,45 @@ def parse_cookies(cookies_data):
 
 
 async def get_waf_cookies_with_playwright(account_name: str, login_url: str, required_cookies: list[str]):
-	"""使用 Playwright 获取 WAF cookies（隐私模式）"""
+	"""使用 Playwright 获取 WAF cookies，避免等待 networkidle。"""
 	print(f'[PROCESSING] {account_name}: Starting browser to get WAF cookies...')
-
 	async with async_playwright() as p:
 		import tempfile
-
 		with tempfile.TemporaryDirectory() as temp_dir:
 			context = await p.chromium.launch_persistent_context(
-				user_data_dir=temp_dir,
-				headless=False,
+				user_data_dir=temp_dir, headless=True,
 				user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36',
 				viewport={'width': 1920, 'height': 1080},
-				args=[
-					'--disable-blink-features=AutomationControlled',
-					'--disable-dev-shm-usage',
-					'--disable-web-security',
-					'--disable-features=VizDisplayCompositor',
-					'--no-sandbox',
-				],
+				args=['--disable-blink-features=AutomationControlled', '--disable-dev-shm-usage', '--disable-web-security', '--disable-features=VizDisplayCompositor', '--no-sandbox'],
 			)
-
-			page = await context.new_page()
-
 			try:
-				print(f'[PROCESSING] {account_name}: Access login page to get initial cookies...')
-
-				await page.goto(login_url, wait_until='networkidle')
-
-				try:
-					await page.wait_for_function('document.readyState === "complete"', timeout=5000)
-				except Exception:
-					await page.wait_for_timeout(3000)
-
-				cookies = await page.context.cookies()
-
-				waf_cookies = {}
-				for cookie in cookies:
-					cookie_name = cookie.get('name')
-					cookie_value = cookie.get('value')
-					if cookie_name in required_cookies and cookie_value is not None:
-						waf_cookies[cookie_name] = cookie_value
-
-				print(f'[INFO] {account_name}: Got {len(waf_cookies)} WAF cookies')
-
-				missing_cookies = [c for c in required_cookies if c not in waf_cookies]
-
-				if missing_cookies:
-					print(f'[FAILED] {account_name}: Missing WAF cookies: {missing_cookies}')
-					await context.close()
-					return None
-
-				print(f'[SUCCESS] {account_name}: Successfully got all WAF cookies')
-
-				await context.close()
-
-				return waf_cookies
-
-			except Exception as e:
-				print(f'[FAILED] {account_name}: Error occurred while getting WAF cookies: {e}')
-				await context.close()
+				page = await context.new_page()
+				for attempt in range(1, 4):
+					try:
+						print(f'[PROCESSING] {account_name}: Loading login page (attempt {attempt}/3)...')
+						await page.goto(login_url, wait_until='domcontentloaded', timeout=60000)
+					except Exception as navigation_error:
+						print(f'[WARNING] {account_name}: Navigation attempt {attempt} incomplete: {type(navigation_error).__name__}')
+					try:
+						await page.wait_for_load_state('domcontentloaded', timeout=10000)
+					except Exception:
+						pass
+					waf_cookies = {}
+					for _ in range(10):
+						cookies = await context.cookies()
+						waf_cookies = {c.get('name'): c.get('value') for c in cookies if c.get('name') in required_cookies and c.get('value') is not None}
+						if all(name in waf_cookies for name in required_cookies):
+							print(f'[SUCCESS] {account_name}: Successfully got all WAF cookies')
+							return waf_cookies
+						await page.wait_for_timeout(1000)
+					missing = [name for name in required_cookies if name not in waf_cookies]
+					print(f'[WARNING] {account_name}: WAF cookies missing after attempt {attempt}: {missing}')
+					if attempt < 3:
+						await page.wait_for_timeout(2000 * attempt)
+				print(f'[FAILED] {account_name}: Unable to obtain required WAF cookies after 3 attempts')
 				return None
-
+			finally:
+				await context.close()
 
 
 def refresh_access_token(client, account_name: str, provider_config, headers: dict) -> bool:
@@ -421,18 +398,18 @@ async def check_in_account(account: AccountConfig, account_index: int, app_confi
 	provider_config = app_config.get_provider(account.provider)
 	if not provider_config:
 		print(f'[FAILED] {account_name}: Provider "{account.provider}" not found in configuration')
-		return False, None
+		return False, None, None
 
 	print(f'[INFO] {account_name}: Using provider "{account.provider}" ({provider_config.domain})')
 
 	user_cookies = parse_cookies(account.cookies)
 	if not user_cookies:
 		print(f'[FAILED] {account_name}: Invalid configuration format')
-		return False, None
+		return False, None, None
 
 	all_cookies = await prepare_cookies(account_name, provider_config, user_cookies)
 	if not all_cookies:
-		return False, None
+		return False, None, None
 
 	client = httpx.Client(http2=True, timeout=30.0)
 
