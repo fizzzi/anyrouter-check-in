@@ -223,16 +223,16 @@ def persist_rotated_cookies(account: AccountConfig, account_index: int, client: 
 				value = client.cookies.get(name)
 				if value:
 					cookie_map[name] = value
-				account_data['cookies'] = '; '.join(f'{key}={value}' for key, value in cookie_map.items())
-			elif isinstance(original_cookies, dict):
-				updated_cookies = dict(original_cookies)
-				for name in ('new_api_refresh', 'new_api_has_session', 'session'):
-					value = client.cookies.get(name)
-					if value:
-						updated_cookies[name] = value
-				account_data['cookies'] = updated_cookies
-			else:
-				raise ValueError('Unsupported account cookie format')
+			account_data['cookies'] = '; '.join(f'{key}={value}' for key, value in cookie_map.items())
+		elif isinstance(original_cookies, dict):
+			updated_cookies = dict(original_cookies)
+			for name in ('new_api_refresh', 'new_api_has_session', 'session'):
+				value = client.cookies.get(name)
+				if value:
+					updated_cookies[name] = value
+			account_data['cookies'] = updated_cookies
+		else:
+			raise ValueError('Unsupported account cookie format')
 
 		api_base = f'https://api.github.com/repos/{repository}/environments/{environment}/secrets'
 		api_headers = {
