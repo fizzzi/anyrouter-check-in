@@ -76,7 +76,7 @@ async def get_waf_cookies_with_playwright(account_name: str, login_url: str, req
 			context = await p.chromium.launch_persistent_context(
 				user_data_dir=temp_dir,
 				headless=False,
-				user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36',
+				user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36',
 				viewport={'width': 1920, 'height': 1080},
 				args=[
 					'--disable-blink-features=AutomationControlled',
@@ -141,18 +141,39 @@ def refresh_access_token(client, account_name: str, provider_config, headers: di
 
 	refresh_url = f'{provider_config.domain}{provider_config.auth_refresh_path}'
 	try:
-		response = client.post(
-			refresh_url,
-			headers={
-				'User-Agent': headers.get('User-Agent', ''),
-				'Accept': 'application/json, text/plain, */*',
-				'Origin': provider_config.domain,
-				'Referer': f'{provider_config.domain}/',
-			},
-			timeout=30,
-		)
+		# Match the refresh request captured from the logged-in browser.
+		refresh_headers = {
+			'User-Agent': headers.get('User-Agent', ''),
+			'Accept': 'application/json, text/plain, */*',
+			'Accept-Language': 'zh-CN,zh;q=0.9',
+			'Cache-Control': 'no-cache, no-store',
+			'Pragma': 'no-cache',
+			'Origin': provider_config.domain,
+			'Referer': f'{provider_config.domain}/profile',
+			'Priority': 'u=1, i',
+			'Sec-CH-UA': '"Not:A-Brand";v="8", "Chromium";v="156", "Google Chrome";v="156"',
+			'Sec-CH-UA-Mobile': '?0',
+			'Sec-CH-UA-Platform': '"Windows"',
+			'Sec-Fetch-Dest': 'empty',
+			'Sec-Fetch-Mode': 'cors',
+			'Sec-Fetch-Site': 'same-origin',
+		}
+		cookie_names = sorted(client.cookies.keys())
+		print(f'[AUTH] {account_name}: Refresh request cookie names: {", ".join(cookie_names)}')
+		response = client.post(refresh_url, headers=refresh_headers, timeout=30)
+		# httpx merges response Set-Cookie values into the client's cookie jar.
+		rotated_names = sorted(response.cookies.keys())
+		if rotated_names:
+			print(f'[AUTH] {account_name}: Refresh response updated cookie names: {", ".join(rotated_names)}')
 		print(f'[AUTH] {account_name}: Token refresh HTTP {response.status_code}')
 		if response.status_code != 200:
+			try:
+				error_payload = response.json()
+				error_detail = error_payload.get('message') or error_payload.get('error') or error_payload.get('detail')
+				if error_detail:
+					print(f'[AUTH] {account_name}: Refresh rejected: {str(error_detail)[:160]}')
+			except ValueError:
+				pass
 			return False
 
 		payload = response.json()
@@ -329,7 +350,7 @@ async def check_in_account(account: AccountConfig, account_index: int, app_confi
 		headers = {
 			'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36',
 			'Accept': 'application/json, text/plain, */*',
-			'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+			'Accept-Language': 'zh-CN,zh;q=0.9',
 			'Accept-Encoding': 'gzip, deflate, br, zstd',
 			'Referer': provider_config.domain,
 			'Origin': provider_config.domain,
