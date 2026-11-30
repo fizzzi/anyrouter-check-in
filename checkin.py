@@ -164,7 +164,9 @@ def refresh_access_token(client, account_name: str, provider_config, headers: di
 			'Sec-Fetch-Mode': 'cors',
 			'Sec-Fetch-Site': 'same-origin',
 		}
-		cookie_names = sorted(client.cookies.keys())
+		# Enumerate the underlying jar directly. Cookies.keys()/dict(Cookies) may
+		# resolve duplicate cookie names and raise httpx.CookieConflict.
+		cookie_names = sorted({cookie.name for cookie in client.cookies.jar})
 		print(f'[AUTH] {account_name}: Refresh request cookie names: {", ".join(cookie_names)}')
 		response = client.post(refresh_url, headers=refresh_headers, timeout=30)
 		# Capture Set-Cookie directly from this response. Do not read rotated values
@@ -234,20 +236,24 @@ def persist_rotated_cookies(account: AccountConfig, account_index: int, client: 
 		if not isinstance(account_data, dict) or 'cookies' not in account_data:
 			raise ValueError('Account cookie configuration is invalid')
 
+		print('[AUTH] Cookie persistence: loaded account secret payload')
 		original_cookies = account_data['cookies']
 		rotated_cookies = getattr(client, '_anyrouter_rotated_cookies', {})
-		if not rotated_cookies.get('new_api_refresh'):
+		if not isinstance(rotated_cookies, dict) or not rotated_cookies.get('new_api_refresh'):
 			raise ValueError('Refresh response did not provide a new_api_refresh cookie; refusing to persist stale credentials')
 		if isinstance(original_cookies, str):
 			cookie_map = parse_cookies(original_cookies)
 			cookie_map.update(rotated_cookies)
 			account_data['cookies'] = '; '.join(f'{key}={value}' for key, value in cookie_map.items())
 		elif isinstance(original_cookies, dict):
-			updated_cookies = dict(original_cookies)
-			updated_cookies.update(rotated_cookies)
+			# Work only with the plain configuration dict. Never flatten the httpx
+			# cookie jar here: it can contain same-name cookies on different paths.
+			updated_cookies = {str(key): str(value) for key, value in original_cookies.items()}
+			updated_cookies.update({str(key): str(value) for key, value in rotated_cookies.items()})
 			account_data['cookies'] = updated_cookies
 		else:
 			raise ValueError('Unsupported account cookie format')
+		print('[AUTH] Cookie persistence: merged rotated credentials')
 
 		api_base = f'https://api.github.com/repos/{repository}/environments/{environment}/secrets'
 		api_headers = {
@@ -256,11 +262,13 @@ def persist_rotated_cookies(account: AccountConfig, account_index: int, client: 
 			'X-GitHub-Api-Version': '2022-11-28',
 		}
 		with httpx.Client(timeout=30.0) as github:
+			print('[AUTH] Cookie persistence: requesting GitHub environment public key')
 			key_response = github.get(f'{api_base}/public-key', headers=api_headers)
 			key_response.raise_for_status()
 			key_data = key_response.json()
 			public_key = PublicKey(b64decode(key_data['key']))
 			encrypted_value = b64encode(SealedBox(public_key).encrypt(json.dumps(accounts_data, ensure_ascii=False).encode())).decode()
+			print('[AUTH] Cookie persistence: writing encrypted account secret')
 			put_response = github.put(
 				f'{api_base}/ANYROUTER_ACCOUNTS',
 				headers=api_headers,
@@ -271,7 +279,9 @@ def persist_rotated_cookies(account: AccountConfig, account_index: int, client: 
 		print(f'[SUCCESS] {account.name or f"Account {account_index + 1}"}: Rotated cookies saved to {environment}/ANYROUTER_ACCOUNTS')
 		return True
 	except Exception as e:
+		import traceback
 		print(f'[FAILED] Unable to persist rotated cookies to GitHub Environment Secret: {type(e).__name__}: {str(e)[:180]}')
+		traceback.print_exc()
 		return False
 
 
