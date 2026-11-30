@@ -129,6 +129,50 @@ async def get_waf_cookies_with_playwright(account_name: str, login_url: str, req
 				return None
 
 
+
+def refresh_access_token(client, account_name: str, provider_config, headers: dict) -> bool:
+	"""使用 refresh Cookie 换取短期 Bearer access token。"""
+	if not provider_config.auth_refresh_path:
+		return False
+
+	if not client.cookies.get('new_api_refresh'):
+		print(f'[FAILED] {account_name}: Missing new_api_refresh cookie; update ANYROUTER_ACCOUNTS')
+		return False
+
+	refresh_url = f'{provider_config.domain}{provider_config.auth_refresh_path}'
+	try:
+		response = client.post(
+			refresh_url,
+			headers={
+				'User-Agent': headers.get('User-Agent', ''),
+				'Accept': 'application/json, text/plain, */*',
+				'Origin': provider_config.domain,
+				'Referer': f'{provider_config.domain}/',
+			},
+			timeout=30,
+		)
+		print(f'[AUTH] {account_name}: Token refresh HTTP {response.status_code}')
+		if response.status_code != 200:
+			return False
+
+		payload = response.json()
+		data = payload.get('data') or {}
+		if isinstance(data.get('data'), dict):
+			data = data['data']
+		access_token = data.get('access_token') if isinstance(data, dict) else None
+		if not payload.get('success') or not access_token:
+			print(f'[FAILED] {account_name}: Refresh response did not contain a valid access_token')
+			return False
+
+		headers['Authorization'] = f'Bearer {access_token}'
+		headers.pop(provider_config.api_user_key, None)
+		print(f'[SUCCESS] {account_name}: Bearer access token refreshed')
+		return True
+	except (httpx.HTTPError, ValueError, KeyError) as e:
+		print(f'[FAILED] {account_name}: Token refresh error: {type(e).__name__}')
+		return False
+
+
 def get_user_info(client, headers, user_info_url: str):
 	"""获取用户信息"""
 	try:
@@ -293,8 +337,13 @@ async def check_in_account(account: AccountConfig, account_index: int, app_confi
 			'Sec-Fetch-Dest': 'empty',
 			'Sec-Fetch-Mode': 'cors',
 			'Sec-Fetch-Site': 'same-origin',
-			provider_config.api_user_key: account.api_user,
 		}
+
+		if provider_config.auth_refresh_path:
+			if not refresh_access_token(client, account_name, provider_config, headers):
+				return False, None, None
+		elif account.api_user:
+			headers[provider_config.api_user_key] = account.api_user
 
 		user_info_url = f'{provider_config.domain}{provider_config.user_info_path}'
 		user_info_before = get_user_info(client, headers, user_info_url)
