@@ -319,12 +319,18 @@ def verify_anyrouter_checkin(client, account_name: str, provider_config, headers
 			return False
 
 		payload = response.json()
-		if payload.get('success') is not True:
+		if not isinstance(payload, dict) or payload.get('success') is not True:
 			print(f'[FAILED] {account_name}: Monthly check-in query returned an unsuccessful response')
 			return False
 
-		data = payload.get('data') or {}
-		records = data.get('records') or []
+		data = payload.get('data')
+		if not isinstance(data, dict):
+			print(f'[FAILED] {account_name}: Monthly check-in query did not contain valid data')
+			return False
+		records = data.get('records')
+		if not isinstance(records, list):
+			print(f'[FAILED] {account_name}: Monthly check-in query did not contain a valid records list')
+			return False
 		confirmed_record = next(
 			(record for record in records
 			 if isinstance(record, dict) and record.get('checkin_date') == today),
@@ -363,6 +369,9 @@ def execute_check_in(client, account_name: str, provider_config, headers: dict):
 		result = response.json()
 	except ValueError:
 		print(f'[FAILED] {account_name}: Check-in failed - Invalid JSON response')
+		return False
+	if not isinstance(result, dict):
+		print(f'[FAILED] {account_name}: Check-in failed - Unexpected JSON response type')
 		return False
 
 	# AnyRouter 返回 success=true 时应包含当天日期和奖励；若响应不完整，
