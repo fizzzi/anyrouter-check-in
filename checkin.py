@@ -8,7 +8,7 @@ import hashlib
 import json
 import os
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 import httpx
 from dotenv import load_dotenv
@@ -301,8 +301,50 @@ async def prepare_cookies(account_name: str, provider_config, user_cookies: dict
 	return {**waf_cookies, **user_cookies}
 
 
+def beijing_today() -> str:
+	"""返回北京时间日期；GitHub Runner 通常使用 UTC，不能直接使用本机日期。"""
+	return datetime.now(timezone(timedelta(hours=8))).date().isoformat()
+
+
+def verify_anyrouter_checkin(client, account_name: str, provider_config, headers: dict) -> bool:
+	"""通过 AnyRouter 月度签到记录核实当天是否真正签到。"""
+	today = beijing_today()
+	month = today[:7]
+	stats_url = f'{provider_config.domain}{provider_config.sign_in_path}?month={month}'
+	try:
+		response = client.get(stats_url, headers=headers, timeout=30)
+		print(f'[VERIFY] {account_name}: Monthly check-in query HTTP {response.status_code}')
+		if response.status_code != 200:
+			print(f'[FAILED] {account_name}: Unable to verify check-in from monthly records')
+			return False
+
+		payload = response.json()
+		if payload.get('success') is not True:
+			print(f'[FAILED] {account_name}: Monthly check-in query returned an unsuccessful response')
+			return False
+
+		data = payload.get('data') or {}
+		records = data.get('records') or []
+		confirmed_record = next(
+			(record for record in records
+			 if isinstance(record, dict) and record.get('checkin_date') == today),
+			None,
+		)
+		if confirmed_record:
+			reward = confirmed_record.get('quota_awarded')
+			reward_text = f', quota_awarded={reward}' if reward is not None else ''
+			print(f'[VERIFY] {account_name}: Confirmed check-in record for {today}{reward_text}')
+			return True
+
+		print(f'[FAILED] {account_name}: No check-in record found for Beijing date {today}')
+		return False
+	except (httpx.HTTPError, ValueError, TypeError) as e:
+		print(f'[FAILED] {account_name}: Check-in verification error: {type(e).__name__}: {str(e)[:120]}')
+		return False
+
+
 def execute_check_in(client, account_name: str, provider_config, headers: dict):
-	"""执行签到请求"""
+	"""执行签到请求，并对 AnyRouter 的结果进行日期级验证。"""
 	print(f'[NETWORK] {account_name}: Executing check-in')
 
 	checkin_headers = headers.copy()
@@ -313,32 +355,67 @@ def execute_check_in(client, account_name: str, provider_config, headers: dict):
 
 	print(f'[RESPONSE] {account_name}: Response status code {response.status_code}')
 
-	if response.status_code == 200:
-		try:
-			result = response.json()
-			if result.get('ret') == 1 or result.get('code') == 0 or result.get('success'):
-				print(f'[SUCCESS] {account_name}: Check-in successful!')
-				return True
-			else:
-				error_msg = result.get('msg', result.get('message', 'Unknown error'))
-				# 检查是否是"已经签到过"的情况，这种情况也算成功
-				already_checked_keywords = ['已经签到', '已签到', '重复签到', 'already checked', 'already signed']
-				if any(keyword in error_msg.lower() for keyword in already_checked_keywords):
-					print(f'[SUCCESS] {account_name}: Already checked in today')
-					return True
-				print(f'[FAILED] {account_name}: Check-in failed - {error_msg}')
-				return False
-		except json.JSONDecodeError:
-			# 如果不是 JSON 响应，检查是否包含成功标识
-			if 'success' in response.text.lower():
-				print(f'[SUCCESS] {account_name}: Check-in successful!')
-				return True
-			else:
-				print(f'[FAILED] {account_name}: Check-in failed - Invalid response format')
-				return False
-	else:
+	if response.status_code != 200:
 		print(f'[FAILED] {account_name}: Check-in failed - HTTP {response.status_code}')
 		return False
+
+	try:
+		result = response.json()
+	except ValueError:
+		print(f'[FAILED] {account_name}: Check-in failed - Invalid JSON response')
+		return False
+
+	# AnyRouter 返回 success=true 时应包含当天日期和奖励；若响应不完整，
+	# 或服务端声称已签到，则必须再查月度 records，不能仅凭 HTTP 200 判成功。
+	if provider_config.name == 'anyrouter':
+		data = result.get('data') or {}
+		today = beijing_today()
+		if result.get('success') is True:
+			checkin_date = data.get('checkin_date') if isinstance(data, dict) else None
+			if checkin_date == today:
+				reward = data.get('quota_awarded')
+				if reward is not None:
+					print(f'[SUCCESS] {account_name}: Check-in confirmed for {today}; reward={reward}')
+				else:
+					print(f'[SUCCESS] {account_name}: Check-in confirmed for {today}')
+				return True
+			print(
+				f'[WARNING] {account_name}: Check-in API returned success but '
+				f'checkin_date={checkin_date!r}; verifying monthly records'
+			)
+			return verify_anyrouter_checkin(client, account_name, provider_config, headers)
+
+		error_msg = str(
+			result.get('msg')
+			or result.get('message')
+			or result.get('error')
+			or result.get('detail')
+			or 'Unknown error'
+		)
+		already_checked_keywords = ['已经签到', '已签到', '重复签到', 'already checked', 'already signed']
+		if any(keyword in error_msg.lower() for keyword in already_checked_keywords):
+			if verify_anyrouter_checkin(client, account_name, provider_config, headers):
+				print(f'[ALREADY] {account_name}: Today\'s check-in is already completed and verified')
+				return True
+			print(f'[FAILED] {account_name}: Server said already checked, but today\'s record could not be verified')
+			return False
+
+		print(f'[FAILED] {account_name}: Check-in failed - {error_msg}')
+		return False
+
+	# 兼容其它 NewAPI/OneAPI Provider 的原有响应格式。
+	if result.get('ret') == 1 or result.get('code') == 0 or result.get('success') is True:
+		print(f'[SUCCESS] {account_name}: Check-in successful!')
+		return True
+
+	error_msg = str(result.get('msg') or result.get('message') or 'Unknown error')
+	already_checked_keywords = ['已经签到', '已签到', '重复签到', 'already checked', 'already signed']
+	if any(keyword in error_msg.lower() for keyword in already_checked_keywords):
+		print(f'[ALREADY] {account_name}: Already checked in today (provider response)')
+		return True
+
+	print(f'[FAILED] {account_name}: Check-in failed - {error_msg}')
+	return False
 
 
 def format_check_in_notification(detail: dict) -> str:
@@ -601,7 +678,7 @@ async def main():
 		]
 
 		if success_count == total_count:
-			summary.append('[SUCCESS] All accounts check-in successful!')
+			summary.append('[SUCCESS] All accounts check-in requirements satisfied (new or previously verified)')
 		elif success_count > 0:
 			summary.append('[WARN] Some accounts check-in successful')
 		else:
