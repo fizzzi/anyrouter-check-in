@@ -307,7 +307,7 @@ def beijing_today() -> str:
 
 
 def verify_anyrouter_checkin(client, account_name: str, provider_config, headers: dict) -> bool:
-	"""通过 AnyRouter 月度签到记录核实当天是否真正签到。"""
+	"""通过 AnyRouter 月度签到状态接口核实当天是否真正签到。"""
 	today = beijing_today()
 	month = today[:7]
 	stats_url = f'{provider_config.domain}{provider_config.sign_in_path}?month={month}'
@@ -324,25 +324,39 @@ def verify_anyrouter_checkin(client, account_name: str, provider_config, headers
 			return False
 
 		data = payload.get('data')
-		if not isinstance(data, dict):
-			print(f'[FAILED] {account_name}: Monthly check-in query did not contain valid data')
+		stats = data.get('stats') if isinstance(data, dict) else None
+		if not isinstance(stats, dict):
+			print(f'[FAILED] {account_name}: Monthly check-in response is missing data.stats')
 			return False
-		records = data.get('records')
-		if not isinstance(records, list):
-			print(f'[FAILED] {account_name}: Monthly check-in query did not contain a valid records list')
+
+		# NewAPI/AnyRouter 将签到历史放在 data.stats.records，而不是 data.records。
+		# records 允许为 null；checked_in_today 是服务端提供的当天状态。
+		records = stats.get('records')
+		if records is not None and not isinstance(records, list):
+			print(f'[FAILED] {account_name}: Monthly check-in response contains an invalid stats.records value')
 			return False
-		confirmed_record = next(
-			(record for record in records
-			 if isinstance(record, dict) and record.get('checkin_date') == today),
-			None,
-		)
-		if confirmed_record:
-			reward = confirmed_record.get('quota_awarded')
-			reward_text = f', quota_awarded={reward}' if reward is not None else ''
-			print(f'[VERIFY] {account_name}: Confirmed check-in record for {today}{reward_text}')
+
+		if isinstance(records, list):
+			confirmed_record = next(
+				(record for record in records
+				 if isinstance(record, dict) and record.get('checkin_date') == today),
+				None,
+			)
+			if confirmed_record:
+				reward = confirmed_record.get('quota_awarded')
+				reward_text = f', quota_awarded={reward}' if reward is not None else ''
+				print(f'[VERIFY] {account_name}: Confirmed check-in record for {today}{reward_text}')
+				return True
+
+		if stats.get('checked_in_today') is True:
+			print(f'[VERIFY] {account_name}: API confirms checked_in_today=true for {today}')
 			return True
 
-		print(f'[FAILED] {account_name}: No check-in record found for Beijing date {today}')
+		if stats.get('checked_in_today') is False:
+			print(f'[FAILED] {account_name}: API confirms checked_in_today=false for {today}')
+			return False
+
+		print(f'[FAILED] {account_name}: Monthly check-in response has no verifiable today-status field')
 		return False
 	except (httpx.HTTPError, ValueError, TypeError) as e:
 		print(f'[FAILED] {account_name}: Check-in verification error: {type(e).__name__}: {str(e)[:120]}')
