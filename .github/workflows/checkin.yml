@@ -1,8 +1,8 @@
 name: AnyRouter 自动签到
 on:
   schedule:
-    - cron: '0 0 * * *' # 08:00 Beijing time
-    - cron: '0 4 * * *' # 12:00 Beijing time fallback
+    - cron: '17 0 * * *' # 08:17 Beijing time
+    - cron: '37 4 * * *' # 12:37 Beijing time fallback
   workflow_dispatch:
 
 jobs:
