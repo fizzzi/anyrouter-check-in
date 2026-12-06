@@ -1,0 +1,9 @@
+name = "anyrouter-checkin-watchdog"
+main = "src/index.js"
+compatibility_date = "2026-12-06"
+workers_dev = true
+
+[triggers]
+# Backup checks: 09:17 and 13:37 Beijing time (UTC+8).
+# They dispatch GitHub Actions only if no successful or active run exists today.
+crons = ["17 1 * * *", "37 5 * * *"]
