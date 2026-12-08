@@ -4,6 +4,6 @@ compatibility_date = "2026-12-06"
 workers_dev = true
 
 [triggers]
-# Backup checks: 09:17 and 13:37 Beijing time (UTC+8).
-# They dispatch GitHub Actions only if no successful or active run exists today.
-crons = ["17 1 * * *", "37 5 * * *"]
+# Backup checks: every 15 minutes from 08:10 through 10:55 Beijing time (UTC+8).
+# Pre-08:00 Beijing workflow runs never suppress the check-in dispatch.
+crons = ["10,25,40,55 0-2 * * *"]
