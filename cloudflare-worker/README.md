@@ -4,18 +4,17 @@ This Worker is an independent backup scheduler for the existing GitHub Actions w
 
 ## Schedule
 
-Cloudflare Cron Triggers use UTC:
+Cloudflare Cron Triggers use UTC. The configured dashboard schedule is:
 
-- `17 1 * * *` = 09:17 Beijing time
-- `37 5 * * *` = 13:37 Beijing time
+- `10,25,40,55 0-2 * * *` = every 15 minutes from 08:10 through 10:55 Beijing time.
 
-These are deliberately later than the GitHub Actions schedule (08:17 and 12:37 Beijing time). At each check, the Worker queries today's runs for workflow ID `261110647`:
+At each check, the Worker queries runs for workflow ID `261110647`. **Only runs created at or after 08:00 Beijing time count for the current day's check-in.** A successful run before 08:00 is not sufficient: AnyRouter's check-in day rolls over at 08:00 Beijing, so a midnight run can reflect the previous UTC day and must not suppress the fallback.
 
-- If a run today has succeeded, it skips dispatch.
-- If a run today is queued or in progress, it skips dispatch.
-- If there is no successful or active run today (including when an earlier run failed), it triggers `workflow_dispatch`.
+- If a run after 08:00 Beijing has succeeded, it skips dispatch.
+- If a run after 08:00 Beijing is queued or in progress, it skips dispatch.
+- Otherwise (including when an earlier pre-08:00 run succeeded or a later run failed), it triggers `workflow_dispatch`.
 
-The Worker uses Beijing calendar dates (UTC+8) to decide what counts as today.
+The Worker uses Beijing calendar dates (UTC+8) and the 08:00 Beijing eligibility boundary.
 
 ## Deploy from the Cloudflare dashboard (no custom domain required)
 
@@ -29,9 +28,8 @@ The Worker uses Beijing calendar dates (UTC+8) to decide what counts as today.
    - **Contents: Read-only**
    No other repository permissions are required for this Worker.
 7. Paste the token directly into the Cloudflare Worker secret field and save.
-8. Open **Settings → Triggers → Cron Triggers** and add both:
-   - `17 1 * * *`
-   - `37 5 * * *`
+8. Open **Settings → Triggers → Cron Triggers** and add:
+   - `10,25,40,55 0-2 * * *`
 9. Check the Worker URL ending in `/health`. It should return JSON with `"ok": true`.
 10. Open **Workers Logs / Observability** after the next trigger. Expected messages include:
     - `Skip dispatch: today's run ... already succeeded`, or
