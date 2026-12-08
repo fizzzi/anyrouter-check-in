@@ -41,6 +41,6 @@ The Worker uses Beijing calendar dates (UTC+8) to decide what counts as today.
 
 - Keep the existing GitHub Actions cron enabled during initial setup. The Worker is a backup and avoids duplicate dispatches when it sees a successful or active run for the current Beijing date.
 - Do not disable the GitHub schedule until the Worker has been deployed, its secret and both Cron Triggers are configured, and at least one Worker invocation has been confirmed in logs.
-- The Worker never reads or writes AnyRouter credentials. Existing GitHub Secrets and the current check-in script remain unchanged.
+- The Worker never reads or writes AnyRouter credentials. Existing GitHub Secrets remain unchanged. The check-in script also rejects a bare `checked_in_today=true` status before 08:00 Beijing unless an explicit record for the Beijing date exists.
 - If the GitHub token is revoked or expires, the Worker cannot dispatch; inspect Worker logs for HTTP 401/403.
 - A successful HTTP 204 means GitHub accepted the dispatch, not that the AnyRouter check-in itself succeeded. Continue to verify the GitHub Actions job and the AnyRouter daily record.
