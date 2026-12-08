@@ -20,6 +20,11 @@ function beijingDate(now = new Date()) {
     .slice(0, 10);
 }
 
+function beijingCheckinStartUtc(now = new Date()) {
+  // AnyRouter's daily check-in becomes available at 08:00 Beijing (00:00 UTC).
+  return new Date(beijingDayStartUtc(now) + 8 * 60 * 60 * 1000).toISOString();
+}
+
 async function githubRequest(path, token, options = {}) {
   return fetch(`https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}${path}`, {
     ...options,
@@ -41,11 +46,12 @@ async function runWatchdog(cron, env) {
   }
 
   const today = beijingDate();
-  const dayStart = new Date(beijingDayStartUtc()).toISOString();
+  const checkinStart = beijingCheckinStartUtc();
   console.log(`[watchdog] cron=${cron || "unknown"} Beijing date=${today}`);
+  console.log(`[watchdog] Only runs created at or after 08:00 Beijing count as today's check-in attempt (${checkinStart})`);
 
-  // First check whether GitHub's own schedule or a manual run has already
-  // completed successfully today. This prevents needless duplicate dispatches.
+  // Runs before 08:00 Beijing can only reflect the previous UTC check-in day.
+  // They must never suppress the 08:10+ fallback dispatch.
   const listResponse = await githubRequest(
     `/actions/workflows/${WORKFLOW_ID}/runs?branch=${BRANCH}&per_page=100`,
     token,
@@ -59,7 +65,7 @@ async function runWatchdog(cron, env) {
 
   const list = await listResponse.json();
   const todayRuns = (list.workflow_runs || []).filter(
-    (run) => run.created_at >= dayStart && run.head_branch === BRANCH,
+    (run) => run.created_at >= checkinStart && run.head_branch === BRANCH,
   );
 
   const completed = todayRuns.find(
