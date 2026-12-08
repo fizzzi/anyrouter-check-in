@@ -349,6 +349,13 @@ def verify_anyrouter_checkin(client, account_name: str, provider_config, headers
 				return True
 
 		if stats.get('checked_in_today') is True:
+			beijing_now = datetime.now(timezone(timedelta(hours=8)))
+			if beijing_now.hour < 8:
+				print(
+					f'[WARNING] {account_name}: API reports checked_in_today=true before '
+					f'08:00 Beijing; not treating the UTC-day flag as a Beijing-day record for {today}'
+				)
+				return False
 			print(f'[VERIFY] {account_name}: API confirms checked_in_today=true for {today}')
 			return True
 
